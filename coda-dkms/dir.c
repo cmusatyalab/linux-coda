@@ -74,7 +74,7 @@ static struct dentry *coda_lookup(struct inode *dir, struct dentry *entry, unsig
 }
 
 
-int coda_permission(struct user_namespace *mnt_userns, struct inode *inode,
+int coda_permission(CODA_IDMAP *idmap, struct inode *inode,
 		    int mask)
 {
 	int error;
@@ -112,7 +112,7 @@ static inline void coda_dir_update_mtime(struct inode *dir)
 	/* optimistically we can also act as if our nose bleeds. The
 	 * granularity of the mtime is coarse anyways so we might actually be
 	 * right most of the time. Note: we only do this for directories. */
-	dir->i_mtime = dir->i_ctime = current_time(dir);
+	inode_set_mtime_to_ts(dir, inode_set_ctime_current(dir));
 #endif
 }
 
@@ -134,8 +134,8 @@ static inline void coda_dir_drop_nlink(struct inode *dir)
 }
 
 /* creation routines: create, mknod, mkdir, link, symlink */
-static int coda_create(struct user_namespace *mnt_userns, struct inode *dir,
-		       struct dentry *de, umode_t mode, bool excl)
+static int coda_create(CODA_IDMAP *idmap, struct inode *dir,
+		       struct dentry *de, umode_t mode CODA_CREATE_EXCL)
 {
 	int error;
 	const char *name=de->d_name.name;
@@ -167,8 +167,8 @@ err_out:
 	return error;
 }
 
-static int coda_mkdir(struct user_namespace *mnt_userns, struct inode *dir,
-		      struct dentry *de, umode_t mode)
+static struct dentry *coda_mkdir_new(CODA_IDMAP *idmap, struct inode *dir,
+				     struct dentry *de, umode_t mode)
 {
 	struct inode *inode;
 	struct coda_vattr attrs;
@@ -178,14 +178,19 @@ static int coda_mkdir(struct user_namespace *mnt_userns, struct inode *dir,
 	struct CodaFid newfid;
 
 	if (is_root_inode(dir) && coda_iscontrol(name, len))
-		return -EPERM;
+		return ERR_PTR(-EPERM);
 
-	attrs.va_mode = mode;
-	error = venus_mkdir(dir->i_sb, coda_i2f(dir), 
+	/*
+	 * vfs_mkdir() now passes S_IFDIR in @mode, but @mode is forwarded
+	 * verbatim to userspace, which has only ever been given the permission
+	 * bits. Strip the type bit until venus is known to cope with it.
+	 */
+	attrs.va_mode = mode & ~S_IFDIR;
+	error = venus_mkdir(dir->i_sb, coda_i2f(dir),
 			       name, len, &newfid, &attrs);
 	if (error)
 		goto err_out;
-         
+
 	inode = coda_iget(dir->i_sb, &newfid, &attrs);
 	if (IS_ERR(inode)) {
 		error = PTR_ERR(inode);
@@ -196,11 +201,29 @@ static int coda_mkdir(struct user_namespace *mnt_userns, struct inode *dir,
 	coda_dir_inc_nlink(dir);
 	coda_dir_update_mtime(dir);
 	d_instantiate(de, inode);
-	return 0;
+	return NULL;
 err_out:
 	d_drop(de);
-	return error;
+	return ERR_PTR(error);
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+static struct dentry *coda_mkdir(CODA_IDMAP *idmap, struct inode *dir,
+				 struct dentry *de, umode_t mode)
+{
+	return coda_mkdir_new(idmap, dir, de, mode);
+}
+#else
+static int coda_mkdir(CODA_IDMAP *idmap, struct inode *dir,
+		      struct dentry *de, umode_t mode)
+{
+	struct dentry *ret = coda_mkdir_new(CODA_IDMAP_PTR, dir, de, mode);
+
+	if (IS_ERR(ret))
+		return PTR_ERR(ret);
+	return 0;
+}
+#endif
 
 /* try to make de an entry in dir_inodde linked to source_de */ 
 static int coda_link(struct dentry *source_de, struct inode *dir_inode, 
@@ -229,7 +252,7 @@ static int coda_link(struct dentry *source_de, struct inode *dir_inode,
 }
 
 
-static int coda_symlink(struct user_namespace *mnt_userns,
+static int coda_symlink(CODA_IDMAP *idmap,
 			struct inode *dir_inode, struct dentry *de,
 			const char *symname)
 {
@@ -296,7 +319,7 @@ static int coda_rmdir(struct inode *dir, struct dentry *de)
 }
 
 /* rename */
-static int coda_rename(struct user_namespace *mnt_userns, struct inode *old_dir,
+static int coda_rename(CODA_IDMAP *idmap, struct inode *old_dir,
 		       struct dentry *old_dentry, struct inode *new_dir,
 		       struct dentry *new_dentry, unsigned int flags)
 {
@@ -363,7 +386,7 @@ static int coda_venus_readdir(struct file *coda_file, struct dir_context *ctx)
 
 	cii = ITOC(file_inode(coda_file));
 
-	vdir = kmalloc(sizeof(*vdir), GFP_KERNEL);
+	vdir = kmalloc_obj(*vdir);
 	if (!vdir) return -ENOMEM;
 
 	if (!dir_emit_dots(coda_file, ctx))
@@ -430,44 +453,20 @@ static int coda_readdir(struct file *coda_file, struct dir_context *ctx)
 	cfi = coda_ftoc(coda_file);
 	host_file = cfi->cfi_container;
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 7, 0)
-	if (host_file->f_op->iterate) {
-		struct inode *host_inode = file_inode(host_file);
-		ret = -ENOENT;
-		if (!IS_DEADDIR(host_inode)) {
-			inode_lock(host_inode);
-			ret = host_file->f_op->iterate(host_file, ctx);
-			file_accessed(host_file);
-			inode_unlock(host_inode);
-		}
+	ret = iterate_dir(host_file, ctx);
+	if (ret != -ENOTDIR)
 		return ret;
-	}
-#else
-	if (host_file->f_op->iterate || host_file->f_op->iterate_shared) {
-		struct inode *host_inode = file_inode(host_file);
-		ret = -ENOENT;
-		if (!IS_DEADDIR(host_inode)) {
-			if (host_file->f_op->iterate_shared) {
-				inode_lock_shared(host_inode);
-				ret = host_file->f_op->iterate_shared(host_file, ctx);
-				file_accessed(host_file);
-				inode_unlock_shared(host_inode);
-			} else {
-				inode_lock(host_inode);
-				ret = host_file->f_op->iterate(host_file, ctx);
-				file_accessed(host_file);
-				inode_unlock(host_inode);
-			}
-		}
-		return ret;
-	}
-#endif
 	/* Venus: we must read Venus dirents from a file */
 	return coda_venus_readdir(coda_file, ctx);
 }
 
 /* called when a cache lookup succeeds */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 14, 0)
 static int coda_dentry_revalidate(struct dentry *de, unsigned int flags)
+#else
+static int coda_dentry_revalidate(struct inode *dir, const struct qstr *name,
+				  struct dentry *de, unsigned int flags)
+#endif
 {
 	struct inode *inode;
 	struct coda_inode_info *cii;
@@ -478,8 +477,6 @@ static int coda_dentry_revalidate(struct dentry *de, unsigned int flags)
 	inode = d_inode(de);
 	if (!inode || is_root_inode(inode))
 		goto out;
-	if (is_bad_inode(inode))
-		goto bad;
 
 	cii = ITOC(d_inode(de));
 	if (!(cii->c_flags & (C_PURGE | C_FLUSH)))
@@ -499,7 +496,6 @@ static int coda_dentry_revalidate(struct dentry *de, unsigned int flags)
 	spin_lock(&cii->c_lock);
 	cii->c_flags &= ~(C_VATTR | C_PURGE | C_FLUSH);
 	spin_unlock(&cii->c_lock);
-bad:
 	return 0;
 out:
 	return 1;
@@ -511,18 +507,12 @@ out:
  */
 static int coda_dentry_delete(const struct dentry * dentry)
 {
-	struct inode *inode;
-	struct coda_inode_info *cii;
+	struct inode *inode = d_inode(dentry);
 
-	if (d_really_is_negative(dentry)) 
+	if (!inode)
 		return 0;
 
-	inode = d_inode(dentry);
-	if (!inode || is_bad_inode(inode))
-		return 1;
-
-	cii = ITOC(inode);
-	if (cii->c_flags & C_PURGE)
+	if (ITOC(inode)->c_flags & C_PURGE)
 		return 1;
 
 	return 0;
@@ -562,8 +552,9 @@ int coda_revalidate_inode(struct inode *inode)
 		coda_vattr_to_iattr(inode, &attr);
 
 		if ((old_mode & S_IFMT) != (inode->i_mode & S_IFMT)) {
-			pr_warn("inode %ld, fid %s changed type!\n",
-				inode->i_ino, coda_f2s(&(cii->c_fid)));
+			pr_warn("inode %llu, fid %s changed type!\n",
+				(unsigned long long)inode->i_ino,
+				coda_f2s(&(cii->c_fid)));
 		}
 
 		/* the following can happen when a local fid is replaced 
@@ -600,10 +591,17 @@ const struct inode_operations coda_dir_inode_operations = {
 	.setattr	= coda_setattr,
 };
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 7, 0)
+WRAP_DIR_ITER(coda_readdir) // FIXME!
+#endif
 const struct file_operations coda_dir_operations = {
 	.llseek		= generic_file_llseek,
 	.read		= generic_read_dir,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 7, 0)
 	.iterate	= coda_readdir,
+#else
+	.iterate_shared	= shared_coda_readdir,
+#endif
 	.open		= coda_open,
 	.release	= coda_release,
 	.fsync		= coda_fsync,

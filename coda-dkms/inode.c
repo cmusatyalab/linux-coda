@@ -2,9 +2,9 @@
 /*
  * Super block/filesystem wide operations
  *
- * Copyright (C) 1996 Peter J. Braam <braam@maths.ox.ac.uk> and 
- * Michael Callahan <callahan@maths.ox.ac.uk> 
- * 
+ * Copyright (C) 1996 Peter J. Braam <braam@maths.ox.ac.uk> and
+ * Michael Callahan <callahan@maths.ox.ac.uk>
+ *
  * Rewritten for Linux 2.1.  Peter Braam <braam@cs.cmu.edu>
  * Copyright (C) Carnegie Mellon University
  */
@@ -24,6 +24,8 @@
 #include <linux/pid_namespace.h>
 #include <linux/uaccess.h>
 #include <linux/fs.h>
+#include <linux/fs_context.h>
+#include <linux/fs_parser.h>
 #include <linux/vmalloc.h>
 
 #include "coda.h"
@@ -83,8 +85,8 @@ int __init coda_init_inodecache(void)
 {
 	coda_inode_cachep = kmem_cache_create("coda_inode_cache",
 				sizeof(struct coda_inode_info), 0,
-				SLAB_RECLAIM_ACCOUNT|SLAB_MEM_SPREAD|
-				SLAB_ACCOUNT, init_once);
+				SLAB_RECLAIM_ACCOUNT | SLAB_ACCOUNT,
+				init_once);
 	if (coda_inode_cachep == NULL)
 		return -ENOMEM;
 	return 0;
@@ -100,12 +102,21 @@ void coda_destroy_inodecache(void)
 	kmem_cache_destroy(coda_inode_cachep);
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+static int coda_reconfigure(struct fs_context *fc)
+{
+	sync_filesystem(fc->root->d_sb);
+	fc->sb_flags |= SB_NOATIME;
+	return 0;
+}
+#else
 static int coda_remount(struct super_block *sb, int *flags, char *data)
 {
 	sync_filesystem(sb);
 	*flags |= SB_NOATIME;
 	return 0;
 }
+#endif
 
 /* exported operations */
 static const struct super_operations coda_super_operations =
@@ -119,9 +130,185 @@ static const struct super_operations coda_super_operations =
 	.evict_inode	= coda_evict_inode,
 	.put_super	= coda_put_super,
 	.statfs		= coda_statfs,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
 	.remount_fs	= coda_remount,
+#endif
 };
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+struct coda_fs_context {
+	int	idx;
+};
+
+enum {
+	Opt_fd,
+};
+
+static const struct fs_parameter_spec coda_param_specs[] = {
+	fsparam_fd	("fd",	Opt_fd),
+	{}
+};
+
+static int coda_set_idx(struct fs_context *fc, struct file *file)
+{
+	struct coda_fs_context *ctx = fc->fs_private;
+	struct inode *inode;
+	int idx;
+
+	inode = file_inode(file);
+	if (!S_ISCHR(inode->i_mode) || imajor(inode) != CODA_PSDEV_MAJOR) {
+		return invalf(fc, "coda: Not coda psdev");
+	}
+	idx = iminor(inode);
+	if (idx < 0 || idx >= MAX_CODADEVS)
+		return invalf(fc, "coda: Bad minor number");
+	ctx->idx = idx;
+	return 0;
+}
+
+static int coda_parse_fd(struct fs_context *fc, struct fs_parameter *param,
+			 struct fs_parse_result *result)
+{
+	struct file *file;
+	int err;
+
+	if (param->type == fs_value_is_file) {
+		file = param->file;
+		param->file = NULL;
+	} else {
+		file = fget(result->uint_32);
+	}
+	if (!file)
+		return -EBADF;
+
+	err = coda_set_idx(fc, file);
+	fput(file);
+	return err;
+}
+
+static int coda_parse_param(struct fs_context *fc, struct fs_parameter *param)
+{
+	struct fs_parse_result result;
+	int opt;
+
+	opt = fs_parse(fc, coda_param_specs, param, &result);
+	if (opt < 0)
+		return opt;
+
+	switch (opt) {
+	case Opt_fd:
+		return coda_parse_fd(fc, param, &result);
+	}
+
+	return 0;
+}
+
+/*
+ * Parse coda's binary mount data form.  We ignore any errors and go with index
+ * 0 if we get one for backward compatibility.
+ */
+static int coda_parse_monolithic(struct fs_context *fc, void *_data)
+{
+	struct file *file;
+	struct coda_mount_data *data = _data;
+
+	if (!data)
+		return invalf(fc, "coda: Bad mount data");
+
+	if (data->version != CODA_MOUNT_VERSION)
+		return invalf(fc, "coda: Bad mount version");
+
+	file = fget(data->fd);
+	if (file) {
+		coda_set_idx(fc, file);
+		fput(file);
+	}
+	return 0;
+}
+#endif /* LINUX_VERSION_CODE >= 5.4 */
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+static int coda_fill_super(struct super_block *sb, struct fs_context *fc)
+{
+	struct coda_fs_context *ctx = fc->fs_private;
+	struct inode *root = NULL;
+	struct venus_comm *vc;
+	struct CodaFid fid;
+	int error;
+
+	infof(fc, "coda: device index: %i\n", ctx->idx);
+
+	vc = &coda_comms[ctx->idx];
+	mutex_lock(&vc->vc_mutex);
+
+	if (!vc->vc_inuse) {
+		errorf(fc, "coda: No pseudo device");
+		error = -EINVAL;
+		goto unlock_out;
+	}
+
+	if (vc->vc_sb) {
+		errorf(fc, "coda: Device already mounted");
+		error = -EBUSY;
+		goto unlock_out;
+	}
+
+	vc->vc_sb = sb;
+	mutex_unlock(&vc->vc_mutex);
+
+	sb->s_fs_info = vc;
+	sb->s_flags |= SB_NOATIME;
+	sb->s_blocksize = 4096;	/* XXXXX  what do we put here?? */
+	sb->s_blocksize_bits = 12;
+	sb->s_magic = CODA_SUPER_MAGIC;
+	sb->s_op = &coda_super_operations;
+	set_default_d_op(sb, &coda_dentry_operations);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+	sb->s_time_gran = 1;
+	sb->s_time_min = S64_MIN;
+	sb->s_time_max = S64_MAX;
+#endif
+
+	error = super_setup_bdi(sb);
+	if (error)
+		goto error;
+
+	/* get root fid from Venus: this needs the root inode */
+	error = venus_rootfid(sb, &fid);
+	if ( error ) {
+		pr_warn("%s: coda_get_rootfid failed with %d\n",
+			__func__, error);
+		goto error;
+	}
+	pr_info("%s: rootfid is %s\n", __func__, coda_f2s(&fid));
+
+	/* make root inode */
+        root = coda_cnode_make(&fid, sb);
+        if (IS_ERR(root)) {
+		error = PTR_ERR(root);
+		pr_warn("Failure of coda_cnode_make for root: error %d\n",
+			error);
+		goto error;
+	}
+
+	pr_info("%s: rootinode is %llu dev %s\n",
+		__func__, (unsigned long long)root->i_ino, root->i_sb->s_id);
+	sb->s_root = d_make_root(root);
+	if (!sb->s_root) {
+		error = -EINVAL;
+		goto error;
+	}
+	return 0;
+
+error:
+	mutex_lock(&vc->vc_mutex);
+	vc->vc_sb = NULL;
+	sb->s_fs_info = NULL;
+unlock_out:
+	mutex_unlock(&vc->vc_mutex);
+	return error;
+}
+#else /* LINUX_VERSION_CODE < 5.4 */
 static int get_device_index(struct coda_mount_data *data)
 {
 	struct fd f;
@@ -173,12 +360,8 @@ static int coda_fill_super(struct super_block *sb, void *data, int silent)
 		return -EINVAL;
 
 	idx = get_device_index((struct coda_mount_data *) data);
-
-	/* Ignore errors in data, for backward compatibility */
-	if(idx == -1)
-		idx = 0;
-	
-	pr_info("%s: device index: %i\n", __func__,  idx);
+	if (idx < 0)
+		return -EINVAL;
 
 	vc = &coda_comms[idx];
 	mutex_lock(&vc->vc_mutex);
@@ -204,12 +387,7 @@ static int coda_fill_super(struct super_block *sb, void *data, int silent)
 	sb->s_blocksize_bits = 12;
 	sb->s_magic = CODA_SUPER_MAGIC;
 	sb->s_op = &coda_super_operations;
-	sb->s_d_op = &coda_dentry_operations;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-	sb->s_time_gran = 1;
-	sb->s_time_min = S64_MIN;
-	sb->s_time_max = S64_MAX;
-#endif
+	set_default_d_op(sb, &coda_dentry_operations);
 
 	error = super_setup_bdi(sb);
 	if (error)
@@ -217,24 +395,24 @@ static int coda_fill_super(struct super_block *sb, void *data, int silent)
 
 	/* get root fid from Venus: this needs the root inode */
 	error = venus_rootfid(sb, &fid);
-	if ( error ) {
+	if (error) {
 		pr_warn("%s: coda_get_rootfid failed with %d\n",
 			__func__, error);
 		goto error;
 	}
 	pr_info("%s: rootfid is %s\n", __func__, coda_f2s(&fid));
-	
+
 	/* make root inode */
-        root = coda_cnode_make(&fid, sb);
-        if (IS_ERR(root)) {
+	root = coda_cnode_make(&fid, sb);
+	if (IS_ERR(root)) {
 		error = PTR_ERR(root);
 		pr_warn("Failure of coda_cnode_make for root: error %d\n",
 			error);
 		goto error;
-	} 
+	}
 
-	pr_info("%s: rootinode is %ld dev %s\n",
-		__func__, root->i_ino, root->i_sb->s_id);
+	pr_info("%s: rootinode is %llu dev %s\n",
+		__func__, (unsigned long long)root->i_ino, root->i_sb->s_id);
 	sb->s_root = d_make_root(root);
 	if (!sb->s_root) {
 		error = -EINVAL;
@@ -250,6 +428,7 @@ unlock_out:
 	mutex_unlock(&vc->vc_mutex);
 	return error;
 }
+#endif /* LINUX_VERSION_CODE < 5.4 */
 
 static void coda_put_super(struct super_block *sb)
 {
@@ -271,25 +450,26 @@ static void coda_evict_inode(struct inode *inode)
 	coda_cache_clear_inode(inode);
 }
 
-int coda_getattr(struct user_namespace *mnt_userns, const struct path *path,
+int coda_getattr(CODA_IDMAP *idmap, const struct path *path,
 		 struct kstat *stat, u32 request_mask, unsigned int flags)
 {
 	int err = coda_revalidate_inode(d_inode(path->dentry));
 	if (!err)
-		generic_fillattr(&init_user_ns, d_inode(path->dentry), stat);
+		generic_fillattr(&nop_mnt_idmap, request_mask,
+				 d_inode(path->dentry), stat);
 	return err;
 }
 
-int coda_setattr(struct user_namespace *mnt_userns, struct dentry *de,
+int coda_setattr(CODA_IDMAP *idmap, struct dentry *de,
 		 struct iattr *iattr)
 {
 	struct inode *inode = d_inode(de);
 	struct coda_vattr vattr;
 	int error;
 
-	memset(&vattr, 0, sizeof(vattr)); 
+	memset(&vattr, 0, sizeof(vattr));
 
-	inode->i_ctime = current_time(inode);
+	inode_set_ctime_current(inode);
 	coda_iattr_to_vattr(iattr, &vattr);
 	vattr.va_type = C_VNON; /* cannot set type */
 
@@ -297,7 +477,7 @@ int coda_setattr(struct user_namespace *mnt_userns, struct dentry *de,
 	error = venus_setattr(inode->i_sb, coda_i2f(inode), &vattr);
 
 	if (!error) {
-	        coda_vattr_to_iattr(inode, &vattr); 
+	        coda_vattr_to_iattr(inode, &vattr);
 		coda_cache_clear_inode(inode);
 	}
 	return error;
@@ -312,7 +492,7 @@ const struct inode_operations coda_file_inode_operations = {
 static int coda_statfs(struct dentry *dentry, struct kstatfs *buf)
 {
 	int error;
-	
+
 	error = venus_statfs(dentry, buf);
 
 	if (error) {
@@ -329,11 +509,53 @@ static int coda_statfs(struct dentry *dentry, struct kstatfs *buf)
 	buf->f_bsize = 4096;
 	buf->f_namelen = CODA_MAXNAMLEN;
 
-	return 0; 
+	return 0;
 }
 
-/* init_coda: used by filesystems.c to register coda */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+static int coda_get_tree(struct fs_context *fc)
+{
+	if (task_active_pid_ns(current) != &init_pid_ns)
+		return -EINVAL;
 
+	return get_tree_nodev(fc, coda_fill_super);
+}
+
+static void coda_free_fc(struct fs_context *fc)
+{
+	kfree(fc->fs_private);
+}
+
+static const struct fs_context_operations coda_context_ops = {
+	.free		= coda_free_fc,
+	.parse_param	= coda_parse_param,
+	.parse_monolithic = coda_parse_monolithic,
+	.get_tree	= coda_get_tree,
+	.reconfigure	= coda_reconfigure,
+};
+
+static int coda_init_fs_context(struct fs_context *fc)
+{
+	struct coda_fs_context *ctx;
+
+	ctx = kzalloc_obj(struct coda_fs_context);
+	if (!ctx)
+		return -ENOMEM;
+
+	fc->fs_private = ctx;
+	fc->ops = &coda_context_ops;
+	return 0;
+}
+
+struct file_system_type coda_fs_type = {
+	.owner		= THIS_MODULE,
+	.name		= "coda",
+	.init_fs_context = coda_init_fs_context,
+	.parameters	= coda_param_specs,
+	.kill_sb	= kill_anon_super,
+	.fs_flags	= FS_BINARY_MOUNTDATA,
+};
+#else /* LINUX_VERSION_CODE < 5.4 */
 static struct dentry *coda_mount(struct file_system_type *fs_type,
 	int flags, const char *dev_name, void *data)
 {
@@ -347,5 +569,6 @@ struct file_system_type coda_fs_type = {
 	.kill_sb	= kill_anon_super,
 	.fs_flags	= FS_BINARY_MOUNTDATA,
 };
+#endif
 MODULE_ALIAS_FS("coda");
 

@@ -7,6 +7,535 @@
 
 #include <linux/version.h>
 
+/*
+ * Linux 7.4
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 4, 0)
+// commit 41839e7bd92a16aed96a35ac61042b1291dac8f1
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Tue Sep 01 14:14:37 2026 +0200
+//
+//     fs: port ->permission() to pass const mnt_idmap
+// commit 8ee61322bb530771f78309a5b25eb5485ff0ff90
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Tue Sep 01 14:14:44 2026 +0200
+//
+//     fs: port ->rename() to pass const mnt_idmap
+// commit 566707035a6e0c859632523f679d9454ebbbe184
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Tue Sep 01 14:14:45 2026 +0200
+//
+//     fs: port ->mkdir() to pass const mnt_idmap
+// commit 6bd532e338759278b5cc1e912cf9b67a997e658c
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Tue Sep 01 14:14:46 2026 +0200
+//
+//     fs: port ->symlink() to pass const mnt_idmap
+// commit eb50cbe14ff97ea533708bfc40a74df7af380e5f
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Tue Sep 01 14:14:47 2026 +0200
+//
+//     fs: port ->create() to pass const mnt_idmap
+// commit c3150ded7bc0e66e2325ab066ab6a1cfa3140b6c
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Tue Sep 01 14:14:48 2026 +0200
+//
+//     fs: port ->getattr() to pass const mnt_idmap
+// commit e2f0d6d4569d14609644c45b029e23428069175b
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Tue Sep 01 14:14:49 2026 +0200
+//
+//     fs: port ->setattr() to pass const mnt_idmap
+//
+// The const was only added in 7.4, and VFS still expects a non-const
+// mnt_idmap pointer on older kernels.
+#define CODA_IDMAP struct mnt_idmap
+#else
+#define CODA_IDMAP const struct mnt_idmap
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
+#define CODA_IDMAP_PTR NULL
+#else
+#define CODA_IDMAP_PTR idmap
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 4, 0)
+// commit 87ea037a9166a5842356ce68e3585fc6e756603b
+// Author: Hungyu Lin <dennylin0707@gmail.com>
+// Date:   Thu Nov 05 05:14:06 2026 +0000
+//
+//     coda: honor the append state of each write
+//
+// RWF_NOAPPEND only appeared in 6.9; without it we simply fall back to the
+// old (non-append-aware) behaviour.
+#ifndef RWF_NOAPPEND
+#define RWF_NOAPPEND 0
+#endif
+#endif
+
+/*
+ * Linux 7.3
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
+// commit 2f3a7a488cf289d0af85a3ba62c1393c52d7b83d
+// Author: Jori Koolstra <jkoolstra@xs4all.nl>
+// Date:   Tue Jun 30 12:53:30 2026 +0200
+//
+//     vfs: pass S_IFDIR mode to vfs_prepare_mode()
+//
+// coda_mkdir() masks S_IFDIR out again, which is harmless before 7.3.
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 3, 0)
+// commit b2f1e6301efa4a80becdb0715416c3cbc693fbb4
+// Author: NeilBrown <neil@brown.name>
+// Date:   Wed Jul 01 21:51:55 2026 +1000
+//
+//     Remove excl arg to ->create inode_operation
+//
+// Kernels before 7.3 pass a trailing "bool excl" argument.
+#define CODA_CREATE_EXCL , bool excl
+#else
+#define CODA_CREATE_EXCL
+#endif
+
+/*
+ * Linux 7.1
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 1, 0)
+// commit 0b2600f81cefcdfcda58d50df7be8fd48ada8ce2
+// Author: Jeff Layton <jlayton@kernel.org>
+// Date:   Wed Mar 04 10:32:42 2026 -0500
+//
+//     treewide: change inode->i_ino from unsigned long to u64
+//
+// Older kernels use unsigned long; coda only prints i_ino, so the explicit
+// casts in the print formats are enough.
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 1, 0)
+// commit 6fa6e4e21afd9360c7cdc24b8c1bdf6df274940c
+// Author: Al Viro <viro@zeniv.linux.org.uk>
+// Date:   Sun Feb 01 12:10:54 2026 -0500
+//
+//     coda: is_bad_inode() is always false there
+//
+// No compatibility code needed; is_bad_inode() exists on all older kernels.
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 1, 0)
+// commit e6d683673167763ac364108b0b0eb10d0c605868
+// Author: Al Viro <viro@zeniv.linux.org.uk>
+// Date:   Sun Feb 01 12:18:30 2026 -0500
+//
+//     sanitize coda_dentry_delete()
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 1, 0)
+// commit e252ed8988578f01da5a4f5aa4c2269f96f03951
+// Author: Al Viro <viro@zeniv.linux.org.uk>
+// Date:   Sun Feb 01 12:33:37 2026 -0500
+//
+//     coda_flag_children(): fix a UAF
+#endif
+
+/*
+ * Linux 7.0
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
+// commit 69050f8d6d075dc01af7a5f2f550a8067510366f
+// Author: Kees Cook <kees@kernel.org>
+// Date:   Fri Feb 20 23:49:23 2026 -0800
+//
+//     treewide: Replace kmalloc with kmalloc_obj for non-scalar types
+// commit bf4afc53b77aeaa48b5409da5c8da6bb4eff7f43
+// Author: Linus Torvalds <torvalds@linux-foundation.org>
+// Date:   Sat Feb 21 16:37:42 2026 -0800
+//
+//     Convert 'alloc_obj' family to use the new default GFP_KERNEL argument
+#define kmalloc_obj(type)   kmalloc(sizeof(type), GFP_KERNEL)
+#define kzalloc_obj(type)   kzalloc(sizeof(type), GFP_KERNEL)
+#define kvzalloc_obj(type)  kvzalloc(sizeof(type), GFP_KERNEL)
+#endif
+
+/*
+ * Linux 6.19
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 19, 0)
+// commit b4dbfd8653b34b0ab6c024ceda32af488c9b5602
+// Author: Mateusz Guzik <mjguzik@gmail.com>
+// Date:   Thu Oct 09 09:59:18 2025 +0200
+//
+//     Coccinelle-based conversion to use ->i_state accessors
+#define inode_state_read_once(inode) ((inode)->i_state)
+#endif
+
+/*
+ * Linux 6.17
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0)
+// commit 05fb0e666495cda068c068a681ecbbf8e57324d0
+// Author: Al Viro <viro@zeniv.linux.org.uk>
+// Date:   Sun Feb 23 19:39:47 2025 -0500
+//
+//     new helper: set_default_d_op()
+#define set_default_d_op(sb, op) ((sb)->s_d_op = (op))
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0)
+// commit 8668a0df07a39b5d78076c4220ca8bedc23464e5
+// Author: NeilBrown <neil@brown.name>
+// Date:   Mon Jun 09 09:09:35 2025 +1000
+//
+//     coda: use iterate_dir() in coda_readdir()
+//
+// iterate_dir() has been available (and exported) since long before 3.16.
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0)
+// commit 20ca475d9860e14cf389f5a7d5ba9c6437d74613
+// Author: Lorenzo Stoakes <lorenzo.stoakes@oracle.com>
+// Date:   Mon Jun 16 20:33:20 2025 +0100
+//
+//     mm: rename call_mmap/mmap_prepare to vfs_mmap/mmap_prepare
+#define vfs_mmap call_mmap
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 17, 0)
+// commit b013ed403197f3f8c30ddb3ce66fe05a632b3493
+// Author: Lorenzo Stoakes <lorenzo.stoakes@oracle.com>
+// Date:   Mon Jun 16 20:33:22 2025 +0100
+//
+//     fs: consistently use can_mmap_file() helper
+#define can_mmap_file(file) ((file)->f_op->mmap)
+#endif
+
+/*
+ * Linux 6.15
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 15, 0)
+// commit 88d5baf69082e5b410296435008329676b687549
+// Author: NeilBrown <neilb@suse.de>
+// Date:   Thu Feb 27 12:32:53 2025 +1100
+//
+//     Change inode_operations.mkdir to return struct dentry *
+//
+// coda_mkdir() keeps the dentry-returning implementation and wraps it in an
+// int-returning function for older kernels (see dir.c).
+#endif
+
+/*
+ * Linux 6.14
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 14, 0)
+// commit 5be1fa8abd7b049f51e6e98e75a37eef5ae2c296
+// Author: Al Viro <viro@zeniv.linux.org.uk>
+// Date:   Sun Dec 08 00:28:51 2024 -0500
+//
+//     Pass parent directory inode and expected name to ->d_revalidate()
+//
+// coda_dentry_revalidate() does not use either argument.
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 14, 0)
+// commit 1751f872cc97f992ed5c4c72c55588db1f0021e1
+// Author: Joel Granados <joel.granados@kernel.org>
+// Date:   Tue Jan 28 13:48:37 2025 +0100
+//
+//     treewide: const qualify ctl_tables where applicable
+//
+// register_sysctl() only started accepting a const table in 6.14.
+#define CODA_CTL_TABLE_CONST
+#else
+#define CODA_CTL_TABLE_CONST const
+#endif
+
+/*
+ * Linux 6.12
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
+// commit 66e5cfee6280a361c429b6a6bfd66044e4644e86
+// Author: Aleksa Sarai <cyphar@cyphar.com>
+// Date:   Wed Jul 31 23:10:28 2024 +1000
+//
+//     coda: use param->file for FSCONFIG_SET_FD
+//
+// fs_parameter.file is part of the fs_context API since 5.4, so the
+// fs_context path needs no extra compatibility code here.
+#endif
+
+/*
+ * Linux 6.11
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)
+// commit 8c30a7344abedf25002baed6196cf41b6fb75c0e
+// Author: Matthew Wilcox (Oracle) <willy@infradead.org>
+// Date:   Thu May 30 21:20:54 2024 +0100
+//
+//     coda: Convert coda_symlink_filler() to use folio_end_read()
+//
+// folio_end_read() only exists from 6.11; older kernels keep the
+// SetPageUptodate()/unlock_page() pair in symlink.c.
+#endif
+
+/*
+ * Linux 6.9
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)
+// commit 5916f439f2eb81eef98703b9a8f1dc91e3aa7129
+// Author: David Howells <dhowells@redhat.com>
+// Date:   Wed Feb 21 09:40:03 2024 -0600
+//
+//     Convert coda to use the new mount API
+//
+// get_tree_nodev() is used from 5.4 onwards; older kernels keep the
+// legacy get_sb/mount_nodev path in inode.c.
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 9, 0)
+// commit f88c3fb81c4badb46c2fef7d168ff138043e86bb
+// Author: Linus Torvalds <torvalds@linux-foundation.org>
+// Date:   Tue Mar 12 11:41:15 2024 -0700
+//
+//     mm, slab: remove last vestiges of SLAB_MEM_SPREAD
+#endif
+
+/*
+ * Linux 6.8
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
+// commit e389b76a7ee1b62392ab52c22f9ba81f23145824
+// Author: Amir Goldstein <amir73il@gmail.com>
+// Date:   Wed Nov 22 14:27:08 2023 +0200
+//
+//     coda: change locking order in coda_file_write_iter()
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
+// commit 269aed7014b3db9acdbc5a5e163d8a6c62e0e770
+// Author: Amir Goldstein <amir73il@gmail.com>
+// Date:   Wed Nov 22 14:27:09 2023 +0200
+//
+//     fs: move file_start_write() into vfs_iter_write()
+//
+// Before 6.8 callers had to take the write freeze protection themselves.
+#define CODA_ITER_WRITE_START(file) file_start_write(file)
+#define CODA_ITER_WRITE_END(file)   file_end_write(file)
+#else
+#define CODA_ITER_WRITE_START(file) do { } while (0)
+#define CODA_ITER_WRITE_END(file)   do { } while (0)
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
+// commit b31559f8e471f402cd71117f35b9cde52d192138
+// Author: Al Viro <viro@zeniv.linux.org.uk>
+// Date:   Tue Nov 07 12:35:37 2023 -0500
+//
+//     coda_flag_children(): cope with dentries turning negative
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
+// commit da549bdd15c295c24b2ee7ffe7ad0f3877fa8a87
+// Author: Al Viro <viro@zeniv.linux.org.uk>
+// Date:   Tue Nov 07 02:00:39 2023 -0500
+//
+//     dentry: switch the lists of children to hlist
+//
+// cache.c walks d_subdirs/d_child on older kernels and d_children/d_sib on
+// 6.8+.
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
+// commit 00992a1358b67d6a4e612e1be538bdfe0a2a30ff
+// Author: Joel Granados <j.granados@samsung.com>
+// Date:   Tue Nov 21 10:35:19 2023 +0100
+//
+//     coda: Remove the now superfluous sentinel elements from ctl_table array
+//
+// Older kernels need the trailing empty entry, which sysctl.c adds back
+// for < 6.8.
+#endif
+
+/*
+ * Linux 6.6
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
+// commit ea9b53d4ae6619963f760bc5f3a1411b59a803f1
+// Author: Jeff Layton <jlayton@kernel.org>
+// Date:   Wed Jul 05 15:00:56 2023 -0400
+//
+//     coda: convert to ctime accessor functions
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
+// commit 0d72b92883c651a11059d93335f33d65c6eb653b
+// Author: Jeff Layton <jlayton@kernel.org>
+// Date:   Mon Aug 07 15:38:33 2023 -0400
+//
+//     fs: pass the request_mask to generic_fillattr
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
+#define generic_fillattr(ns, mask, inode, stat) generic_fillattr(inode, stat)
+#else
+#define generic_fillattr(ns, mask, inode, stat) generic_fillattr(ns, inode, stat)
+#endif
+#endif
+
+/*
+ * Linux 6.7
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 7, 0)
+// commit 581a4d0030011367dec1defff3361d982674c294
+// Author: Jeff Layton <jlayton@kernel.org>
+// Date:   Wed Oct 04 14:52:10 2023 -0400
+//
+//     coda: convert to new timestamp accessors
+#define inode_set_atime_to_ts(inode, ts) \
+	((inode)->i_atime = (ts), (ts))
+#define inode_set_mtime_to_ts(inode, ts) \
+	((inode)->i_mtime = (ts), (ts))
+#define inode_set_ctime_to_ts(inode, ts) \
+	((inode)->i_ctime = (ts), (ts))
+#define inode_set_ctime_current(inode) \
+	inode_set_ctime_to_ts(inode, current_time(inode))
+#endif
+
+/*
+ * Linux 6.5
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0)
+// commit a1be2935d0914ce44e8fcc4e73b3cc6256f96140
+// Author: David Howells <dhowells@redhat.com>
+// Date:   Mon May 22 14:49:58 2023 +0100
+//
+//     coda: Implement splice-read
+//
+// vfs_splice_read() was only made available (and exported) in 6.5.
+static inline ssize_t vfs_splice_read(struct file *in, loff_t *ppos,
+				      struct pipe_inode_info *pipe, size_t len,
+				      unsigned int flags)
+{
+	ssize_t (*splice_read)(struct file *, loff_t *,
+			       struct pipe_inode_info *, size_t, unsigned int);
+
+	splice_read = in->f_op->splice_read;
+	if (!splice_read)
+		splice_read = generic_file_splice_read;
+
+	return splice_read(in, ppos, pipe, len, flags);
+}
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0)
+// commit 3e3271549670783be20e233a2b78a87a0b04c715
+// Author: Linus Torvalds <torvalds@linux-foundation.org>
+// Date:   Sat Aug 05 12:25:01 2023 -0700
+//
+//     vfs: get rid of old '->iterate' directory operation
+//
+// wrap_directory_iterator() only exists from 6.5.  On older kernels the
+// shared inode lock is already taken by iterate_dir(), so a plain call is
+// equivalent.
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 7, 0)
+#define WRAP_DIR_ITER(x) \
+	static int shared_##x(struct file *file, struct dir_context *ctx) \
+	{ return x(file, ctx); }
+#endif
+#endif
+
+/*
+ * Linux 6.4
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)
+// commit 1aaba11da9aa7d7d6b52a74d45b31cac118295a1
+// Author: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+// Date:   Mon Mar 13 19:18:35 2023 +0100
+//
+//     driver core: class: remove module * from class_create()
+#define CODA_CLASS_CREATE(name) class_create(THIS_MODULE, name)
+#else
+#define CODA_CLASS_CREATE(name) class_create(name)
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)
+// commit 1119aaa823e6cc35f2e8c8793cfa58d923a15c1b
+// Author: Luis Chamberlain <mcgrof@kernel.org>
+// Date:   Fri Mar 10 13:48:17 2023 -0800
+//
+//     coda: simplify one-level sysctl registration for coda_table
+//
+// register_sysctl("coda", table) exists on all kernels using the
+// fs_context mount path, so no compatibility code is needed.
+#endif
+
+/*
+ * Linux 6.3
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0)
+// commit c1632a0f11209338fc300c66252bcc4686e609e8
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Fri Jan 13 12:49:11 2023 +0100
+//
+//     fs: port ->setattr() to pass mnt_idmap
+// commit b74d24f7a74ffd2d42ca883d84b7422b8d545901
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Fri Jan 13 12:49:12 2023 +0100
+//
+//     fs: port ->getattr() to pass mnt_idmap
+// commit 6c960e68aaed335a0040f16654f3c5e5bfcf9249
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Fri Jan 13 12:49:13 2023 +0100
+//
+//     fs: port ->create() to pass mnt_idmap
+// commit 7a77db95511c39be4b2db2ceca152ef589adc2dc
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Fri Jan 13 12:49:14 2023 +0100
+//
+//     fs: port ->symlink() to pass mnt_idmap
+// commit c54bd91e9eaba43f09aadc25b52ea869ff3b5587
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Fri Jan 13 12:49:15 2023 +0100
+//
+//     fs: port ->mkdir() to pass mnt_idmap
+// commit e18275ae55e07a2937e48134589c2f4c1d99a369
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Fri Jan 13 12:49:17 2023 +0100
+//
+//     fs: port ->rename() to pass mnt_idmap
+// commit 4609e1f18e19c3b302e1eb4858334bca1532f780
+// Author: Christian Brauner <brauner@kernel.org>
+// Date:   Fri Jan 13 12:49:22 2023 +0100
+//
+//     fs: port ->permission() to pass mnt_idmap
+//
+// 5.12 through 6.2 call the argument "struct user_namespace *mnt_userns".
+#define mnt_idmap user_namespace
+// nop_mnt_idmap only exists from 6.3; the initial user namespace is the
+// equivalent identity mapping.
+#define nop_mnt_idmap init_user_ns
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 3, 0)
+// commit 48df133578c70185a95a49390d42df1996ddba2a
+// Author: Kees Cook <keescook@chromium.org>
+// Date:   Fri Jan 27 14:39:21 2023 -0800
+//
+//     coda: Avoid partial allocation of sig_inputArgs
+#endif
+
+/*
+ * Linux 6.0
+ */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
+// commit 9a0a9533239f682bfacbba509bb299acb8c94918
+// Author: Matthew Wilcox (Oracle) <willy@infradead.org>
+// Date:   Fri Apr 29 11:12:16 2022 -0400
+//
+//     coda: Convert coda_symlink_filler() to use a folio
+//
+// coda-dkms has carried this conversion since the 5.19 update.
+#endif
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 19, 0)
 // commit 65c0d259cb1721c49387f1db97245d5228616a16
 // Author: Matthew Wilcox (Oracle) <willy@infradead.org>
@@ -55,7 +584,6 @@
 // Date:   Thu Jan 21 14:19:30 2021 +0100
 //
 //     stat: handle idmapped mounts
-#define generic_fillattr(ns,a,b) generic_fillattr(a,b)
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)

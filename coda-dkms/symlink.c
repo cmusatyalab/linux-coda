@@ -40,6 +40,7 @@ static int coda_symlink_filler(struct file *file, struct folio *folio)
 	cii = ITOC(inode);
 
 	error = venus_readlink(inode->i_sb, &cii->c_fid, p, &len);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)
 	if (error)
 		goto fail;
 	SetPageUptodate(page);
@@ -52,6 +53,10 @@ fail:
 	_coda_symlink_kunmap(page);
 	unlock_page(page);
 	return error;
+#else
+	folio_end_read(folio, error == 0);
+	return error;
+#endif
 }
 
 const struct address_space_operations coda_symlink_aops = {

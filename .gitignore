@@ -4,4 +4,8 @@ CVS
 *.o.flags
 *.cmd
 *.ko
+*.mod
 *.mod.c
+*.orig
+modules.order
+Module.symvers
