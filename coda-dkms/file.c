@@ -8,11 +8,13 @@
  * to the Coda project. Contact Peter Braam <coda@cs.cmu.edu>.
  */
 
+#include <linux/refcount.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/time.h>
 #include <linux/file.h>
 #include <linux/fs.h>
+#include <linux/pagemap.h>
 #include <linux/stat.h>
 #include <linux/cred.h>
 #include <linux/errno.h>
@@ -348,7 +350,7 @@ int coda_release(struct inode *coda_inode, struct file *coda_file)
 	cfi = coda_ftoc(coda_file);
 
 	venus_close(coda_inode->i_sb, coda_i2f(coda_inode),
-		    coda_flags, coda_file->f_cred->fsuid);
+			  coda_flags, coda_file->f_cred->fsuid);
 
 	host_inode = file_inode(cfi->cfi_container);
 	cii = ITOC(coda_inode);

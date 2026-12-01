@@ -2,9 +2,9 @@
 /*
  * Super block/filesystem wide operations
  *
- * Copyright (C) 1996 Peter J. Braam <braam@maths.ox.ac.uk> and
- * Michael Callahan <callahan@maths.ox.ac.uk>
- *
+ * Copyright (C) 1996 Peter J. Braam <braam@maths.ox.ac.uk> and 
+ * Michael Callahan <callahan@maths.ox.ac.uk> 
+ * 
  * Rewritten for Linux 2.1.  Peter Braam <braam@cs.cmu.edu>
  * Copyright (C) Carnegie Mellon University
  */
@@ -225,9 +225,7 @@ static int coda_parse_monolithic(struct fs_context *fc, void *_data)
 	}
 	return 0;
 }
-#endif /* LINUX_VERSION_CODE >= 5.4 */
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
 static int coda_fill_super(struct super_block *sb, struct fs_context *fc)
 {
 	struct coda_fs_context *ctx = fc->fs_private;
@@ -263,11 +261,9 @@ static int coda_fill_super(struct super_block *sb, struct fs_context *fc)
 	sb->s_magic = CODA_SUPER_MAGIC;
 	sb->s_op = &coda_super_operations;
 	set_default_d_op(sb, &coda_dentry_operations);
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
 	sb->s_time_gran = 1;
 	sb->s_time_min = S64_MIN;
 	sb->s_time_max = S64_MAX;
-#endif
 
 	error = super_setup_bdi(sb);
 	if (error)
@@ -281,7 +277,7 @@ static int coda_fill_super(struct super_block *sb, struct fs_context *fc)
 		goto error;
 	}
 	pr_info("%s: rootfid is %s\n", __func__, coda_f2s(&fid));
-
+	
 	/* make root inode */
         root = coda_cnode_make(&fid, sb);
         if (IS_ERR(root)) {
@@ -289,7 +285,7 @@ static int coda_fill_super(struct super_block *sb, struct fs_context *fc)
 		pr_warn("Failure of coda_cnode_make for root: error %d\n",
 			error);
 		goto error;
-	}
+	} 
 
 	pr_info("%s: rootinode is %llu dev %s\n",
 		__func__, (unsigned long long)root->i_ino, root->i_sb->s_id);
@@ -467,7 +463,7 @@ int coda_setattr(CODA_IDMAP *idmap, struct dentry *de,
 	struct coda_vattr vattr;
 	int error;
 
-	memset(&vattr, 0, sizeof(vattr));
+	memset(&vattr, 0, sizeof(vattr)); 
 
 	inode_set_ctime_current(inode);
 	coda_iattr_to_vattr(iattr, &vattr);
@@ -477,7 +473,7 @@ int coda_setattr(CODA_IDMAP *idmap, struct dentry *de,
 	error = venus_setattr(inode->i_sb, coda_i2f(inode), &vattr);
 
 	if (!error) {
-	        coda_vattr_to_iattr(inode, &vattr);
+	        coda_vattr_to_iattr(inode, &vattr); 
 		coda_cache_clear_inode(inode);
 	}
 	return error;
@@ -492,7 +488,7 @@ const struct inode_operations coda_file_inode_operations = {
 static int coda_statfs(struct dentry *dentry, struct kstatfs *buf)
 {
 	int error;
-
+	
 	error = venus_statfs(dentry, buf);
 
 	if (error) {
@@ -509,7 +505,7 @@ static int coda_statfs(struct dentry *dentry, struct kstatfs *buf)
 	buf->f_bsize = 4096;
 	buf->f_namelen = CODA_MAXNAMLEN;
 
-	return 0;
+	return 0; 
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)

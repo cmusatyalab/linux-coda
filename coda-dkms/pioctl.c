@@ -48,7 +48,6 @@ static int coda_ioctl_permission(CODA_IDMAP *idmap,
 	return (mask & MAY_EXEC) ? -EACCES : 0;
 }
 
-
 static long coda_pioctl(struct file *filp, unsigned int cmd,
 			unsigned long user_data)
 {
@@ -88,4 +87,3 @@ out:
 	path_put(&path);
 	return error;
 }
-

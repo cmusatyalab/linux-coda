@@ -168,7 +168,7 @@ err_out:
 }
 
 static struct dentry *coda_mkdir_new(CODA_IDMAP *idmap, struct inode *dir,
-				     struct dentry *de, umode_t mode)
+				 struct dentry *de, umode_t mode)
 {
 	struct inode *inode;
 	struct coda_vattr attrs;
